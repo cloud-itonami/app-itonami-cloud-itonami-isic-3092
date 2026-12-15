@@ -1,0 +1,122 @@
+; Pure Kotoba S-form Companion Ontology for cloud-itonami/app-itonami-cloud-itonami-isic-3092
+; Conforms to kotoba/oac/v1 S-form (zero EDN reader tags, Data != Authority).
+; Primary executable OSDK SSOT: osdk/ontology.mts + osdk/runtime.mts
+
+(ontology cloud.itonami.bicyclemobilityplantoperations.ontology
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:status :active-companion)
+  (:as-of "2026-12-15")
+  (:authority "cloud-itonami/app-itonami-cloud-itonami-isic-3092")
+  (:iri-base "https://itonami.cloud/ns/bicycle-mobility-plant-operations#")
+
+  (class :bicycle-mobility-plant-operations/ProductionBatch
+    (:extends [:kotoba/Resource])
+    (:implements [:bicycle-mobility-plant-operations/DomainGovernedArtifact])
+    (:primary-key :bicycle-mobility-plant-operations/batchId)
+    (:required [:bicycle-mobility-plant-operations/batchId :bicycle-mobility-plant-operations/productCategory :bicycle-mobility-plant-operations/weightCapacityKg :bicycle-mobility-plant-operations/quantity :bicycle-mobility-plant-operations/weldDefectRate :bicycle-mobility-plant-operations/maintenanceId :bicycle-mobility-plant-operations/concernId :bicycle-mobility-plant-operations/entryId])
+    (:invariant "weldDefectRate <= 0.05")
+    (:meaning "Enforces that weld defect rate remains below a configurable threshold before a batch can be linked to a shipment order."))
+
+  (class :bicycle-mobility-plant-operations/EquipmentMaintenanceRecord
+    (:extends [:kotoba/Resource])
+    (:implements [:bicycle-mobility-plant-operations/DomainGovernedArtifact])
+    (:primary-key :bicycle-mobility-plant-operations/maintenanceId)
+    (:required [:bicycle-mobility-plant-operations/maintenanceId :bicycle-mobility-plant-operations/equipmentType :bicycle-mobility-plant-operations/scheduledDate :bicycle-mobility-plant-operations/completedDate :bicycle-mobility-plant-operations/isOverdue :bicycle-mobility-plant-operations/technicianId])
+    (:invariant "isOverdue == false OR (now - scheduledDate) < 7d")
+    (:meaning "Ensures that equipment maintenance records are not overdue beyond a grace period before blocking new batch creation."))
+
+  (class :bicycle-mobility-plant-operations/SafetyConcern
+    (:extends [:kotoba/Resource])
+    (:implements [:bicycle-mobility-plant-operations/DomainGovernedArtifact])
+    (:primary-key :bicycle-mobility-plant-operations/concernId)
+    (:required [:bicycle-mobility-plant-operations/concernId :bicycle-mobility-plant-operations/severity :bicycle-mobility-plant-operations/description :bicycle-mobility-plant-operations/isResolved :bicycle-mobility-plant-operations/flaggedAt :bicycle-mobility-plant-operations/resolvedAt :bicycle-mobility-plant-operations/operatorId])
+    (:invariant "isResolved == true AND reviewingOperator.certificationLevel IN ['advanced', 'master']")
+    (:meaning "Requires that a safety concern must be resolved by a certified operator before the associated batch can proceed to shipment."))
+
+  (class :bicycle-mobility-plant-operations/ShipmentOrder
+    (:extends [:kotoba/Resource])
+    (:implements [:bicycle-mobility-plant-operations/DomainGovernedArtifact])
+    (:primary-key :bicycle-mobility-plant-operations/shipmentId)
+    (:required [:bicycle-mobility-plant-operations/shipmentId :bicycle-mobility-plant-operations/destination :bicycle-mobility-plant-operations/totalUnits :bicycle-mobility-plant-operations/shippedAt :bicycle-mobility-plant-operations/isInTransit :bicycle-mobility-plant-operations/batchId])
+    (:invariant "recordedAt == originalRecordedAt AND payloadHash == originalPayloadHash")
+    (:meaning "Guarantees that audit ledger entries are append-only and cannot be modified after recording."))
+
+  (class :bicycle-mobility-plant-operations/PlantOperator
+    (:extends [:kotoba/Resource])
+    (:implements [:bicycle-mobility-plant-operations/DomainGovernedArtifact])
+    (:primary-key :bicycle-mobility-plant-operations/operatorId)
+    (:required [:bicycle-mobility-plant-operations/operatorId :bicycle-mobility-plant-operations/displayName :bicycle-mobility-plant-operations/certificationLevel :bicycle-mobility-plant-operations/isActive :bicycle-mobility-plant-operations/lastActiveAt])
+    (:invariant "isActive == true")
+    (:meaning "Prevents inactive operators from performing governance actions such as resolving concerns or dispatching shipments."))
+
+  (class :bicycle-mobility-plant-operations/AuditLedgerEntry
+    (:extends [:kotoba/Resource])
+    (:implements [:bicycle-mobility-plant-operations/DomainGovernedArtifact])
+    (:primary-key :bicycle-mobility-plant-operations/entryId)
+    (:required [:bicycle-mobility-plant-operations/entryId :bicycle-mobility-plant-operations/actionType :bicycle-mobility-plant-operations/actorId :bicycle-mobility-plant-operations/recordedAt :bicycle-mobility-plant-operations/payloadHash])
+    (:invariant "Data != Authority; requires VALIDATE_ONLY before execution.")
+    (:meaning "An append-only record of a governance action or state transition in the plant operations system."))
+
+  (relation :bicycle-mobility-plant-operations/batchContainsUnits
+    (:from :bicycle-mobility-plant-operations/ProductionBatch)
+    (:to :bicycle-mobility-plant-operations/ShipmentOrder)
+    (:foreign-key :bicycle-mobility-plant-operations/batchId))
+
+  (relation :bicycle-mobility-plant-operations/equipmentMaintainsBatch
+    (:from :bicycle-mobility-plant-operations/EquipmentMaintenanceRecord)
+    (:to :bicycle-mobility-plant-operations/ProductionBatch)
+    (:foreign-key :bicycle-mobility-plant-operations/maintenanceId))
+
+  (relation :bicycle-mobility-plant-operations/concernFlagsBatch
+    (:from :bicycle-mobility-plant-operations/SafetyConcern)
+    (:to :bicycle-mobility-plant-operations/ProductionBatch)
+    (:foreign-key :bicycle-mobility-plant-operations/concernId))
+
+  (relation :bicycle-mobility-plant-operations/operatorReviewsConcern
+    (:from :bicycle-mobility-plant-operations/PlantOperator)
+    (:to :bicycle-mobility-plant-operations/SafetyConcern)
+    (:foreign-key :bicycle-mobility-plant-operations/operatorId))
+
+  (relation :bicycle-mobility-plant-operations/ledgerRecordsAction
+    (:from :bicycle-mobility-plant-operations/AuditLedgerEntry)
+    (:to :bicycle-mobility-plant-operations/ProductionBatch)
+    (:foreign-key :bicycle-mobility-plant-operations/entryId))
+
+  (action :bicycle-mobility-plant-operations/create-production-batch
+    (:target :bicycle-mobility-plant-operations/ProductionBatch)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Create a new production batch record with product category, weight capacity, quantity, and initial weld defect rate."))
+
+  (action :bicycle-mobility-plant-operations/schedule-equipment-maintenance
+    (:target :bicycle-mobility-plant-operations/EquipmentMaintenanceRecord)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Schedule a maintenance event for welding, assembly, or test-bench equipment and assign a technician."))
+
+  (action :bicycle-mobility-plant-operations/flag-safety-concern
+    (:target :bicycle-mobility-plant-operations/SafetyConcern)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Raise a new safety concern linked to a production batch or equipment, specifying severity and description."))
+
+  (action :bicycle-mobility-plant-operations/dispatch-shipment-order
+    (:target :bicycle-mobility-plant-operations/ShipmentOrder)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Mark a shipment order as dispatched, recording the destination and total units shipped."))
+
+  (action :bicycle-mobility-plant-operations/resolve-safety-concern
+    (:target :bicycle-mobility-plant-operations/SafetyConcern)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Mark a safety concern as resolved by a qualified plant operator, recording the resolution timestamp."))
+
+  (action :bicycle-mobility-plant-operations/append-audit-ledger-entry
+    (:target :bicycle-mobility-plant-operations/AuditLedgerEntry)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Append a new immutable entry to the audit ledger recording an action type, actor, and payload hash."))
+
+)
